@@ -1,5 +1,5 @@
-import http from './request'
-import config from './config'
+import http from './request.js'
+import config from './config.js'
 
 /**
  * 数据列表查询API调用方法 - 支持真正分页

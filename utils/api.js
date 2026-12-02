@@ -89,6 +89,9 @@ export const DISPATCH_QTY_UPDATE_URL = apiUrl('/api/workflow/hooks/NmEwMmU1Mzg4M
 /** 多对多派工查询：更改员工（多对多派工单据 rowid + 新选择员工工时数据 rowid 数组） */
 export const DISPATCH_INQUIRY_MORE_CHANGE_WORKER_URL = apiUrl('/api/workflow/hooks/NmE5Njc0YjVjYjg1NjNiMzlkYjRlN2Fk')
 
+/** 原材料物料申请：留存车间 / 退料仓库选择提交（同接口，type 传中文值） */
+export const MATERIAL_RETENTION_SUBMIT_URL = apiUrl('/api/workflow/hooks/NmIwZmFiZTIzOGUyYWVlNDYzMTBlYzEz')
+
 // ---------- 派工页 dispatchWork ----------
 
 /** 抛光车间一对多派工（多工序、单员工 batch） */

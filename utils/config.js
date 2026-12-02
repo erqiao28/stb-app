@@ -5,7 +5,7 @@
  * 接口完整列表见 utils/api.js
  */
 
-import { WORKFLOW_API } from './api'
+import { WORKFLOW_API } from './api.js'
 
 export default {
   /**
