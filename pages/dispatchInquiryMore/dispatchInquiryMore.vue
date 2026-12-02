@@ -285,6 +285,7 @@
 						@click="openChangeWorkerModal(item)"
 					>更改员工</button>
 					<button
+						v-if="showDeleteDispatchButton"
 						class="btn-transfer btn-delete-dispatch"
 						@click="handleDeleteDispatch(item)"
 					>删除</button>
@@ -365,6 +366,9 @@ import {
 import { useStatusBar } from '../../composables/useStatusBar'
 const userStore = useUserStore()
 const { statusBarHeight } = useStatusBar()
+
+/** 删除入口临时下线：保留后端流程，页面暂不展示按钮 */
+const showDeleteDispatchButton = false
 
 /** 车间筛选：拉伸/喷涂/抛光/组装（从左到右）；进入默认取登录权限车间 */
 const workshopTabOptions = ref(['拉伸车间', '喷涂车间', '抛光车间', '组装车间'])
