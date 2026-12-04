@@ -92,6 +92,9 @@ export const DISPATCH_INQUIRY_MORE_CHANGE_WORKER_URL = apiUrl('/api/workflow/hoo
 /** 原材料物料申请：留存车间 / 退料仓库选择提交（同接口，type 传中文值） */
 export const MATERIAL_RETENTION_SUBMIT_URL = apiUrl('/api/workflow/hooks/NmIwZmFiZTIzOGUyYWVlNDYzMTBlYzEz')
 
+/** 多对多派工删除前：提交领料单状态与已领库存去向（rowid/status/go） */
+export const MATERIAL_DISPATCH_DELETE_HOOK_URL = apiUrl('/api/workflow/hooks/NmIxMjJjYjMzOGUyYWVlNDYzMzJjYTY1')
+
 // ---------- 派工页 dispatchWork ----------
 
 /** 抛光车间一对多派工（多工序、单员工 batch） */

@@ -129,6 +129,51 @@
 			</view>
 		</view>
 		
+		<!-- 删除前原材料库存处理模态框 -->
+		<view class="transfer-modal" v-if="showMaterialDeleteModal" @click.self="closeMaterialDeleteModal">
+			<view class="transfer-content material-delete-modal" @click.stop>
+				<view class="modal-header">
+					<text class="modal-title">删除前处理原材料</text>
+					<view class="modal-close" @click="closeMaterialDeleteModal">×</view>
+				</view>
+				<scroll-view scroll-y class="modal-scroll-content">
+					<view class="modal-body">
+						<view class="row-group">
+							<view class="form-group">
+								<text class="label">原材料物料申请：</text>
+								<text class="value-readonly">{{ materialDeleteForm.application || '-' }}</text>
+							</view>
+						</view>
+						<view class="row-group">
+							<view class="form-group">
+								<text class="label">领料单状态：</text>
+								<text class="value-readonly">{{ materialDeleteForm.status || '-' }}</text>
+							</view>
+						</view>
+						<view class="row-group">
+							<view class="form-group material-delete-destination">
+								<text class="label">已领库存去向：</text>
+								<view class="material-delete-options">
+									<view
+										v-for="option in MATERIAL_DISPATCH_INVENTORY_DESTINATIONS"
+										:key="option"
+										class="material-delete-option"
+										:class="{ active: materialDeleteForm.go === option }"
+										@click="materialDeleteForm.go = option"
+									>
+										<text>{{ option }}</text>
+									</view>
+								</view>
+							</view>
+						</view>
+					</view>
+				</scroll-view>
+				<view class="modal-footer">
+					<button class="btn-cancel" :disabled="materialDeleteSubmitting" @click="closeMaterialDeleteModal">取消</button>
+					<button class="btn-confirm" :disabled="materialDeleteSubmitting" @click="confirmMaterialDelete">提交并删除</button>
+				</view>
+			</view>
+		</view>
 		<!-- 选择转派员工模态框 -->
 		<AddWorkerRadiobox
 			v-model="selectedTransferEmployees"
@@ -364,11 +409,19 @@ import {
 	DISPATCH_INQUIRY_MORE_CHANGE_WORKER_URL,
 } from '../../utils/api'
 import { useStatusBar } from '../../composables/useStatusBar'
+import {
+	MATERIAL_DISPATCH_INVENTORY_DESTINATIONS,
+	MATERIAL_DISPATCH_RELATION_FIELD,
+	fetchMaterialApplicationForDispatch,
+	formatMaterialApplicationRelation,
+	submitMaterialDeleteHook,
+	validateMaterialInventoryDestination,
+} from '../../utils/materialDispatchDelete.js'
 const userStore = useUserStore()
 const { statusBarHeight } = useStatusBar()
 
-/** 删除入口临时下线：保留后端流程，页面暂不展示按钮 */
-const showDeleteDispatchButton = false
+/** 多对多派工删除入口：删除前会先处理关联的原材料物料申请 */
+const showDeleteDispatchButton = true
 
 /** 车间筛选：拉伸/喷涂/抛光/组装（从左到右）；进入默认取登录权限车间 */
 const workshopTabOptions = ref(['拉伸车间', '喷涂车间', '抛光车间', '组装车间'])
@@ -624,6 +677,8 @@ const getDispatchInquiryList = async () => {
 	isredeploy: item['695b7efca820885c2979af4f'],
 	/** 生产数量（修改数量弹窗展示与上限校验，不在列表展示） */
 	productionQty: item['697b0ff43b5e707f84cd922e'],
+	/** 派工单关联的原材料物料申请控件原始值 */
+	materialApplication: item[MATERIAL_DISPATCH_RELATION_FIELD],
   }))
 }
 
@@ -665,6 +720,17 @@ const selectedTransferEmployees = ref([])
 const allEmployeesOptions = ref([])
 const allEmployeesMap = ref({})
 const currentTransferItem = ref(null)
+
+// 删除前原材料处理弹窗：display 使用关联控件自身文本，status 来自申请单，go 为提交给 Hook 的去向
+const showMaterialDeleteModal = ref(false)
+const materialDeleteLoading = ref(false)
+const materialDeleteSubmitting = ref(false)
+const currentMaterialDeleteItem = ref(null)
+const materialDeleteForm = ref({
+	application: '',
+	status: '',
+	go: '',
+})
 
 // 更改员工：右侧滑出员工选择框（同款预派工）
 const showChangeWorkerModal = ref(false)
@@ -1040,7 +1106,27 @@ const canDeleteDispatch = (item) => {
 	return status === '待报工'
 }
 
-// 删除多对多派工单据（与派工查询页同一接口）
+// 执行删除请求并刷新列表；调用方负责删除前的业务确认与原材料处理
+const deleteDispatch = async (item) => {
+	const result = await http.post(DISPATCH_INQUIRY_MORE_DELETE_URL, {
+		rowid: item.rowid
+	})
+
+	if (result && result.status === 1) {
+		uni.showToast({ title: result.msg || '删除失败', icon: 'none' })
+		return
+	}
+
+	uni.showToast({ title: result?.msg || '删除成功', icon: 'success' })
+	dispatchInquiryList.value = dispatchInquiryList.value.filter(
+		(row) => row.rowid !== item.rowid
+	)
+	setTimeout(() => {
+		getDispatchInquiryList()
+	}, 500)
+}
+
+// 删除多对多派工单据：无原材料关联直接删，有关联则先弹出库存去向处理
 const handleDeleteDispatch = async (item) => {
 	if (!canDeleteDispatch(item)) {
 		uni.showToast({ title: '仅“待报工”状态可以删除', icon: 'none' })
@@ -1052,37 +1138,104 @@ const handleDeleteDispatch = async (item) => {
 		return
 	}
 
-	uni.showModal({
-		title: '提示',
-		content: '确定要删除该派工单据吗？',
-		confirmText: '删除',
-		cancelText: '取消',
-		success: async (res) => {
-			if (!res.confirm) return
-
-			try {
-				const result = await http.post(DISPATCH_INQUIRY_MORE_DELETE_URL, {
-					rowid: item.rowid
-				})
-
-				if (result && result.status === 1) {
-					uni.showToast({ title: result.msg || '删除失败', icon: 'none' })
-					return
-				}
-
-				uni.showToast({ title: result?.msg || '删除成功', icon: 'success' })
-				dispatchInquiryList.value = dispatchInquiryList.value.filter(
-					(row) => row.rowid !== item.rowid
-				)
-				setTimeout(() => {
-					getDispatchInquiryList()
-				}, 500)
-			} catch (error) {
-				console.error('删除派工失败:', error)
-				uni.showToast({ title: '删除失败：' + (error.message || '未知错误'), icon: 'none' })
-			}
+	const relation = formatMaterialApplicationRelation(item.materialApplication)
+	if (!relation.rowid) {
+		if (relation.display) {
+			uni.showToast({ title: '关联的原材料物料申请缺少记录标识', icon: 'none' })
+			return
 		}
-	})
+
+		uni.showModal({
+			title: '提示',
+			content: '确定要删除该派工单据吗？',
+			confirmText: '删除',
+			cancelText: '取消',
+			success: async (res) => {
+				if (!res.confirm) return
+				try {
+					await deleteDispatch(item)
+				} catch (error) {
+					console.error('删除派工失败:', error)
+					uni.showToast({ title: '删除失败：' + (error.message || '未知错误'), icon: 'none' })
+				}
+			}
+		})
+		return
+	}
+
+	if (materialDeleteLoading.value) return
+	materialDeleteLoading.value = true
+	uni.showLoading({ title: '查询原材料申请...', mask: true })
+	try {
+		const application = await fetchMaterialApplicationForDispatch(relation.rowid)
+		currentMaterialDeleteItem.value = item
+		materialDeleteForm.value = {
+			application: relation.display || relation.rowid,
+			status: application.status,
+			go: '',
+		}
+		showMaterialDeleteModal.value = true
+	} catch (error) {
+		console.error('查询关联的原材料物料申请失败:', error)
+		uni.showToast({ title: '查询原材料物料申请失败：' + (error.message || '未知错误'), icon: 'none' })
+	} finally {
+		uni.hideLoading()
+		materialDeleteLoading.value = false
+	}
+}
+
+// 关闭删除前原材料处理弹窗
+const closeMaterialDeleteModal = () => {
+	if (materialDeleteSubmitting.value) return
+	showMaterialDeleteModal.value = false
+	currentMaterialDeleteItem.value = null
+	materialDeleteForm.value = { application: '', status: '', go: '' }
+}
+
+// 提交库存去向 Hook，成功后继续删除多对多派工单据
+const confirmMaterialDelete = async () => {
+	if (materialDeleteSubmitting.value) return
+
+	const item = currentMaterialDeleteItem.value
+	if (!item?.rowid) {
+		uni.showToast({ title: '缺少多对多派工单据', icon: 'none' })
+		return
+	}
+
+	if (!validateMaterialInventoryDestination(materialDeleteForm.value.status, materialDeleteForm.value.go)) {
+		uni.showToast({ title: '请选择符合领料单状态的已领库存去向', icon: 'none' })
+		return
+	}
+
+	materialDeleteSubmitting.value = true
+	try {
+		const hookResult = await submitMaterialDeleteHook({
+			rowid: item.rowid,
+			status: materialDeleteForm.value.status,
+			go: materialDeleteForm.value.go,
+		})
+
+		if (hookResult && hookResult.status === 1) {
+			uni.showToast({ title: hookResult.msg || '原材料库存处理失败', icon: 'none' })
+			return
+		}
+
+		showMaterialDeleteModal.value = false
+		currentMaterialDeleteItem.value = null
+		materialDeleteForm.value = { application: '', status: '', go: '' }
+
+		try {
+			await deleteDispatch(item)
+		} catch (error) {
+			console.error('删除派工失败:', error)
+			uni.showToast({ title: '删除失败：' + (error.message || '未知错误'), icon: 'none' })
+		}
+	} catch (error) {
+		console.error('删除前处理原材料库存失败:', error)
+		uni.showToast({ title: '原材料库存处理失败：' + (error.message || '未知错误'), icon: 'none' })
+	} finally {
+		materialDeleteSubmitting.value = false
+	}
 }
 
 // 打开转派模态框
@@ -1936,6 +2089,86 @@ const quit = () => {
 			flex-direction: column;
 			overflow: hidden;
 
+			&.material-delete-modal {
+				width: 82%;
+				max-width: px2vw(640px);
+				max-height: 62vh;
+
+				.modal-header {
+					padding: px2vw(18px) px2vw(22px);
+
+					.modal-title {
+						font-size: px2vw(32px);
+					}
+
+					.modal-close {
+						font-size: px2vw(44px);
+					}
+				}
+
+				.modal-body {
+					padding: px2vw(16px);
+				}
+
+				.row-group {
+					flex-direction: column;
+					gap: 0;
+				}
+
+				.form-group {
+					flex-direction: column;
+					align-items: stretch;
+					justify-content: flex-start;
+					flex: none;
+					width: 100%;
+					gap: px2vw(8px);
+
+					.label {
+						width: auto;
+						white-space: normal;
+					}
+
+					.value-readonly {
+						width: 100%;
+						word-break: break-all;
+					}
+				}
+
+				.material-delete-options {
+					display: flex;
+					flex-wrap: wrap;
+					gap: px2vw(10px);
+				}
+
+				.material-delete-option {
+					min-width: px2vw(180px);
+					padding: px2vw(10px) px2vw(18px);
+					border: px2vw(2px) solid #ddd;
+					border-radius: px2vw(12px);
+					background: #fff;
+					color: #555;
+					font-size: px2vw(28px);
+					text-align: center;
+
+					&.active {
+						border-color: #5884f1;
+						background: rgba(88, 132, 241, 0.12);
+						color: #5884f1;
+						font-weight: bold;
+					}
+				}
+
+				.modal-footer {
+					padding: px2vw(16px) px2vw(22px);
+
+					.btn-cancel,
+					.btn-confirm {
+						width: px2vw(180px);
+						height: px2vw(62px);
+						font-size: px2vw(28px);
+					}
+				}
+			}
 			&.edit-qty-modal {
 				width: 82%;
 				max-width: px2vw(640px);
