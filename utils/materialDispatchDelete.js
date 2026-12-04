@@ -1,14 +1,10 @@
 import http from './request.js'
 import { MATERIAL_DISPATCH_DELETE_HOOK_URL } from './api.js'
-import { callWorkflowListAPIPaged } from './workflow.js'
 
 /** 多对多派工表 dddpg：关联的原材料物料申请字段 */
 export const MATERIAL_DISPATCH_RELATION_FIELD = '6b0165d1812c34dbc6f1cf99'
 
-/** 原材料物料申请表：与 utils/materialRetention.js 保持同一张表 */
-export const MATERIAL_APPLICATION_WORKSHEET_ID = '68f6f149c729de3f57a0a37b'
-
-/** 原材料物料申请表：领料单状态字段 */
+/** 多对多派工表 dddpg：领料单状态字段（由关联申请同步到派工单） */
 export const MATERIAL_APPLICATION_STATUS_FIELD = '6b0fda59812c34dbc607b764'
 
 /** 弹窗可选的已领库存去向（云端 Hook 要求中文值） */
@@ -77,37 +73,17 @@ function formatStatus(value) {
 }
 
 /**
- * 按 rowid 查询派工单关联的原材料物料申请。
- * @param {string} applicationRowid 原材料物料申请 rowid
- * @param {{ listPaged?: Function }} deps 可注入的列表查询函数
- * @returns {Promise<{ rowid: string, status: string }>} 申请 rowid 与领料单状态
+ * 从派工单行构造删除前原材料处理上下文。
+ * @param {{ rowid: string, materialApplication: *, materialStatus: string }} dispatchRow 派工单展示行
+ * @returns {{ dispatchRowid: string, applicationRowid: string, applicationDisplay: string, status: string }}
  */
-export async function fetchMaterialApplicationForDispatch(applicationRowid, deps = {}) {
-  const rowid = String(applicationRowid || '').trim()
-  if (!rowid) throw new Error('缺少原材料物料申请记录')
-
-  const listPaged = deps.listPaged || ((params) => callWorkflowListAPIPaged(params, params.pageSize, params.pageNum))
-  const result = await listPaged({
-    worksheetId: MATERIAL_APPLICATION_WORKSHEET_ID,
-    filters: [{
-      controlId: 'rowid',
-      dataType: 30,
-      spliceType: 1,
-      filterType: 2,
-      values: [rowid]
-    }],
-    pageSize: 1,
-    pageNum: 1,
-    silent: true
-  })
-
-  const rows = Array.isArray(result?.data) ? result.data : []
-  const row = rows[0]
-  if (!row) throw new Error('未找到关联的原材料物料申请')
-
+export function buildMaterialDeleteContext(dispatchRow) {
+  const relation = formatMaterialApplicationRelation(dispatchRow?.materialApplication)
   return {
-    rowid: String(row.rowid || rowid),
-    status: formatStatus(row[MATERIAL_APPLICATION_STATUS_FIELD])
+    dispatchRowid: String(dispatchRow?.rowid || '').trim(),
+    applicationRowid: relation.rowid,
+    applicationDisplay: relation.display,
+    status: String(dispatchRow?.materialStatus || '').trim(),
   }
 }
 

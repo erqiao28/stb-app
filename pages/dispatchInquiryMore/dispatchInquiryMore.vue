@@ -412,8 +412,8 @@ import { useStatusBar } from '../../composables/useStatusBar'
 import {
 	MATERIAL_DISPATCH_INVENTORY_DESTINATIONS,
 	MATERIAL_DISPATCH_RELATION_FIELD,
-	fetchMaterialApplicationForDispatch,
-	formatMaterialApplicationRelation,
+	MATERIAL_APPLICATION_STATUS_FIELD,
+	buildMaterialDeleteContext,
 	submitMaterialDeleteHook,
 	validateMaterialInventoryDestination,
 } from '../../utils/materialDispatchDelete.js'
@@ -679,6 +679,8 @@ const getDispatchInquiryList = async () => {
 	productionQty: item['697b0ff43b5e707f84cd922e'],
 	/** 派工单关联的原材料物料申请控件原始值 */
 	materialApplication: item[MATERIAL_DISPATCH_RELATION_FIELD],
+	/** 领料单状态：HAP 已同步到派工单，删除弹窗直接读取 */
+	materialStatus: item[MATERIAL_APPLICATION_STATUS_FIELD],
   }))
 }
 
@@ -723,7 +725,6 @@ const currentTransferItem = ref(null)
 
 // 删除前原材料处理弹窗：display 使用关联控件自身文本，status 来自申请单，go 为提交给 Hook 的去向
 const showMaterialDeleteModal = ref(false)
-const materialDeleteLoading = ref(false)
 const materialDeleteSubmitting = ref(false)
 const currentMaterialDeleteItem = ref(null)
 const materialDeleteForm = ref({
@@ -1138,9 +1139,9 @@ const handleDeleteDispatch = async (item) => {
 		return
 	}
 
-	const relation = formatMaterialApplicationRelation(item.materialApplication)
-	if (!relation.rowid) {
-		if (relation.display) {
+	const materialContext = buildMaterialDeleteContext(item)
+	if (!materialContext.applicationRowid) {
+		if (materialContext.applicationDisplay) {
 			uni.showToast({ title: '关联的原材料物料申请缺少记录标识', icon: 'none' })
 			return
 		}
@@ -1163,25 +1164,13 @@ const handleDeleteDispatch = async (item) => {
 		return
 	}
 
-	if (materialDeleteLoading.value) return
-	materialDeleteLoading.value = true
-	uni.showLoading({ title: '查询原材料申请...', mask: true })
-	try {
-		const application = await fetchMaterialApplicationForDispatch(relation.rowid)
-		currentMaterialDeleteItem.value = item
-		materialDeleteForm.value = {
-			application: relation.display || relation.rowid,
-			status: application.status,
-			go: '',
-		}
-		showMaterialDeleteModal.value = true
-	} catch (error) {
-		console.error('查询关联的原材料物料申请失败:', error)
-		uni.showToast({ title: '查询原材料物料申请失败：' + (error.message || '未知错误'), icon: 'none' })
-	} finally {
-		uni.hideLoading()
-		materialDeleteLoading.value = false
+	currentMaterialDeleteItem.value = item
+	materialDeleteForm.value = {
+		application: materialContext.applicationDisplay || materialContext.applicationRowid,
+		status: materialContext.status,
+		go: '',
 	}
+	showMaterialDeleteModal.value = true
 }
 
 // 关闭删除前原材料处理弹窗
