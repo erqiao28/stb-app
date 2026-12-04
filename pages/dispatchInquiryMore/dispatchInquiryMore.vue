@@ -129,51 +129,15 @@
 			</view>
 		</view>
 		
-		<!-- 删除前原材料库存处理模态框 -->
-		<view class="transfer-modal" v-if="showMaterialDeleteModal" @click.self="closeMaterialDeleteModal">
-			<view class="transfer-content material-delete-modal" @click.stop>
-				<view class="modal-header">
-					<text class="modal-title">删除前处理原材料</text>
-					<view class="modal-close" @click="closeMaterialDeleteModal">×</view>
-				</view>
-				<scroll-view scroll-y class="modal-scroll-content">
-					<view class="modal-body">
-						<view class="row-group">
-							<view class="form-group">
-								<text class="label">原材料物料申请：</text>
-								<text class="value-readonly">{{ materialDeleteForm.application || '-' }}</text>
-							</view>
-						</view>
-						<view class="row-group">
-							<view class="form-group">
-								<text class="label">领料单状态：</text>
-								<text class="value-readonly">{{ materialDeleteForm.status || '-' }}</text>
-							</view>
-						</view>
-						<view class="row-group">
-							<view class="form-group material-delete-destination">
-								<text class="label">已领库存去向：</text>
-								<view class="material-delete-options">
-									<view
-										v-for="option in MATERIAL_DISPATCH_INVENTORY_DESTINATIONS"
-										:key="option"
-										class="material-delete-option"
-										:class="{ active: materialDeleteForm.go === option }"
-										@click="materialDeleteForm.go = option"
-									>
-										<text>{{ option }}</text>
-									</view>
-								</view>
-							</view>
-						</view>
-					</view>
-				</scroll-view>
-				<view class="modal-footer">
-					<button class="btn-cancel" :disabled="materialDeleteSubmitting" @click="closeMaterialDeleteModal">取消</button>
-					<button class="btn-confirm" :disabled="materialDeleteSubmitting" @click="confirmMaterialDelete">提交并删除</button>
-				</view>
-			</view>
-		</view>
+		<!-- 删除前原材料库存处理弹窗 -->
+		<MaterialDeleteModal
+			:visible="showMaterialDeleteModal"
+			:application="materialDeleteForm.application"
+			:status="materialDeleteForm.status"
+			:submitting="materialDeleteSubmitting"
+			@close="closeMaterialDeleteModal"
+			@confirm="confirmMaterialDelete"
+		/>
 		<!-- 选择转派员工模态框 -->
 		<AddWorkerRadiobox
 			v-model="selectedTransferEmployees"
@@ -401,6 +365,7 @@ import { callWorkflowListAPIPaged } from '../../utils/workflow'
 import { buildDateEnumFilter } from '../../utils/dateFilter'
 import Radiobox from '../../component/radiobox/radiobox.vue'
 import AddWorkerRadiobox from '../../component/addWorkerRadiobox/addWorkerRadiobox.vue'
+import MaterialDeleteModal from '../../component/materialDeleteModal/materialDeleteModal.vue'
 import http from '../../utils/request'
 import {
 	DISPATCH_INQUIRY_MORE_DELETE_URL,
@@ -410,7 +375,6 @@ import {
 } from '../../utils/api'
 import { useStatusBar } from '../../composables/useStatusBar'
 import {
-	MATERIAL_DISPATCH_INVENTORY_DESTINATIONS,
 	MATERIAL_DISPATCH_RELATION_FIELD,
 	MATERIAL_APPLICATION_STATUS_FIELD,
 	buildMaterialDeleteContext,
@@ -723,14 +687,13 @@ const allEmployeesOptions = ref([])
 const allEmployeesMap = ref({})
 const currentTransferItem = ref(null)
 
-// 删除前原材料处理弹窗：display 使用关联控件自身文本，status 来自申请单，go 为提交给 Hook 的去向
+// 删除前原材料处理弹窗：display 使用关联控件自身文本，status 来自派工单行
 const showMaterialDeleteModal = ref(false)
 const materialDeleteSubmitting = ref(false)
 const currentMaterialDeleteItem = ref(null)
 const materialDeleteForm = ref({
 	application: '',
 	status: '',
-	go: '',
 })
 
 // 更改员工：右侧滑出员工选择框（同款预派工）
@@ -1107,6 +1070,17 @@ const canDeleteDispatch = (item) => {
 	return status === '待报工'
 }
 
+// 删除成功后的界面状态：移除当前行并延迟刷新列表
+const handleDispatchDeleteSuccess = (item, message) => {
+	uni.showToast({ title: message || '删除成功', icon: 'success' })
+	dispatchInquiryList.value = dispatchInquiryList.value.filter(
+		(row) => row.rowid !== item.rowid
+	)
+	setTimeout(() => {
+		getDispatchInquiryList()
+	}, 500)
+}
+
 // 执行删除请求并刷新列表；调用方负责删除前的业务确认与原材料处理
 const deleteDispatch = async (item) => {
 	const result = await http.post(DISPATCH_INQUIRY_MORE_DELETE_URL, {
@@ -1118,13 +1092,7 @@ const deleteDispatch = async (item) => {
 		return
 	}
 
-	uni.showToast({ title: result?.msg || '删除成功', icon: 'success' })
-	dispatchInquiryList.value = dispatchInquiryList.value.filter(
-		(row) => row.rowid !== item.rowid
-	)
-	setTimeout(() => {
-		getDispatchInquiryList()
-	}, 500)
+	handleDispatchDeleteSuccess(item, result?.msg)
 }
 
 // 删除多对多派工单据：无原材料关联直接删，有关联则先弹出库存去向处理
@@ -1168,7 +1136,6 @@ const handleDeleteDispatch = async (item) => {
 	materialDeleteForm.value = {
 		application: materialContext.applicationDisplay || materialContext.applicationRowid,
 		status: materialContext.status,
-		go: '',
 	}
 	showMaterialDeleteModal.value = true
 }
@@ -1178,11 +1145,11 @@ const closeMaterialDeleteModal = () => {
 	if (materialDeleteSubmitting.value) return
 	showMaterialDeleteModal.value = false
 	currentMaterialDeleteItem.value = null
-	materialDeleteForm.value = { application: '', status: '', go: '' }
+	materialDeleteForm.value = { application: '', status: '' }
 }
 
-// 提交库存去向 Hook，成功后继续删除多对多派工单据
-const confirmMaterialDelete = async () => {
+// 提交库存去向 Hook，成功后继续调用独立的派工删除接口
+const confirmMaterialDelete = async (go) => {
 	if (materialDeleteSubmitting.value) return
 
 	const item = currentMaterialDeleteItem.value
@@ -1191,7 +1158,7 @@ const confirmMaterialDelete = async () => {
 		return
 	}
 
-	if (!validateMaterialInventoryDestination(materialDeleteForm.value.status, materialDeleteForm.value.go)) {
+	if (!validateMaterialInventoryDestination(materialDeleteForm.value.status, go)) {
 		uni.showToast({ title: '请选择符合领料单状态的已领库存去向', icon: 'none' })
 		return
 	}
@@ -1201,7 +1168,8 @@ const confirmMaterialDelete = async () => {
 		const hookResult = await submitMaterialDeleteHook({
 			rowid: item.rowid,
 			status: materialDeleteForm.value.status,
-			go: materialDeleteForm.value.go,
+			go,
+			type: '多',
 		})
 
 		if (hookResult && hookResult.status === 1) {
@@ -1211,7 +1179,7 @@ const confirmMaterialDelete = async () => {
 
 		showMaterialDeleteModal.value = false
 		currentMaterialDeleteItem.value = null
-		materialDeleteForm.value = { application: '', status: '', go: '' }
+		materialDeleteForm.value = { application: '', status: '' }
 
 		try {
 			await deleteDispatch(item)
@@ -2078,86 +2046,6 @@ const quit = () => {
 			flex-direction: column;
 			overflow: hidden;
 
-			&.material-delete-modal {
-				width: 82%;
-				max-width: px2vw(640px);
-				max-height: 62vh;
-
-				.modal-header {
-					padding: px2vw(18px) px2vw(22px);
-
-					.modal-title {
-						font-size: px2vw(32px);
-					}
-
-					.modal-close {
-						font-size: px2vw(44px);
-					}
-				}
-
-				.modal-body {
-					padding: px2vw(16px);
-				}
-
-				.row-group {
-					flex-direction: column;
-					gap: 0;
-				}
-
-				.form-group {
-					flex-direction: column;
-					align-items: stretch;
-					justify-content: flex-start;
-					flex: none;
-					width: 100%;
-					gap: px2vw(8px);
-
-					.label {
-						width: auto;
-						white-space: normal;
-					}
-
-					.value-readonly {
-						width: 100%;
-						word-break: break-all;
-					}
-				}
-
-				.material-delete-options {
-					display: flex;
-					flex-wrap: wrap;
-					gap: px2vw(10px);
-				}
-
-				.material-delete-option {
-					min-width: px2vw(180px);
-					padding: px2vw(10px) px2vw(18px);
-					border: px2vw(2px) solid #ddd;
-					border-radius: px2vw(12px);
-					background: #fff;
-					color: #555;
-					font-size: px2vw(28px);
-					text-align: center;
-
-					&.active {
-						border-color: #5884f1;
-						background: rgba(88, 132, 241, 0.12);
-						color: #5884f1;
-						font-weight: bold;
-					}
-				}
-
-				.modal-footer {
-					padding: px2vw(16px) px2vw(22px);
-
-					.btn-cancel,
-					.btn-confirm {
-						width: px2vw(180px);
-						height: px2vw(62px);
-						font-size: px2vw(28px);
-					}
-				}
-			}
 			&.edit-qty-modal {
 				width: 82%;
 				max-width: px2vw(640px);

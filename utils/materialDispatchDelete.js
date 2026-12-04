@@ -7,8 +7,17 @@ export const MATERIAL_DISPATCH_RELATION_FIELD = '6b0165d1812c34dbc6f1cf99'
 /** 多对多派工表 dddpg：领料单状态字段（由关联申请同步到派工单） */
 export const MATERIAL_APPLICATION_STATUS_FIELD = '6b0fda59812c34dbc607b764'
 
+/** 派工查询表 paigongrenyuan：关联的原材料物料申请字段 */
+export const NORMAL_DISPATCH_MATERIAL_APPLICATION_FIELD = '6b03aa09812c34dbc6f2fcf4'
+
+/** 派工查询表 paigongrenyuan：领料单状态字段（由关联申请同步到派工单） */
+export const NORMAL_DISPATCH_MATERIAL_STATUS_FIELD = '6b0d1853812c34dbc602666e'
+
 /** 弹窗可选的已领库存去向（云端 Hook 要求中文值） */
 export const MATERIAL_DISPATCH_INVENTORY_DESTINATIONS = ['未领用', '留存车间', '退库仓库']
+
+/** Hook 的派工来源：单=派工查询，多=多对多派工查询 */
+export const MATERIAL_DISPATCH_TYPES = ['单', '多']
 
 /** 未领料前状态：库存去向只能选择“未领用” */
 const NOT_RECEIVED_STATUSES = ['待齐套', '部分齐套', '齐套待发起', '待领料']
@@ -88,6 +97,18 @@ export function buildMaterialDeleteContext(dispatchRow) {
 }
 
 /**
+ * 获取当前领料单状态允许选择的库存去向。
+ * @param {string} status 领料单状态
+ * @returns {string[]} 可选择去向；未知状态返回空数组
+ */
+export function getMaterialInventoryDestinations(status) {
+  const normalizedStatus = String(status || "").trim()
+  if (NOT_RECEIVED_STATUSES.includes(normalizedStatus)) return [MATERIAL_DISPATCH_INVENTORY_DESTINATIONS[0]]
+  if (normalizedStatus === RECEIVED_STATUS) return ["留存车间", "退库仓库"]
+  return []
+}
+
+/**
  * 校验已领库存去向是否符合领料单状态。
  * @param {string} status 领料单状态
  * @param {string} go 已领库存去向
@@ -97,27 +118,25 @@ export function validateMaterialInventoryDestination(status, go) {
   const normalizedStatus = String(status || '').trim()
   const normalizedGo = String(go || '').trim()
 
-  if (NOT_RECEIVED_STATUSES.includes(normalizedStatus)) return normalizedGo === MATERIAL_DISPATCH_INVENTORY_DESTINATIONS[0]
-  if (normalizedStatus === RECEIVED_STATUS) {
-    return normalizedGo === '留存车间' || normalizedGo === '退库仓库'
-  }
-  return false
+  return getMaterialInventoryDestinations(normalizedStatus).includes(normalizedGo)
 }
 
 /**
  * 提交删除前的原材料库存处理 Hook。
- * @param {{ rowid: string, status: string, go: string }} payload 派工 rowid、领料单状态、库存去向
+ * @param {{ rowid: string, status: string, go: string, type: string }} payload 派工 rowid、领料单状态、库存去向、派工来源
  * @param {{ post?: Function }} deps 可注入的 POST 函数
  */
 export async function submitMaterialDeleteHook(payload, deps = {}) {
   const rowid = String(payload?.rowid || '').trim()
   const status = String(payload?.status || '').trim()
   const go = String(payload?.go || '').trim()
+  const type = String(payload?.type || '').trim()
 
   if (!rowid) throw new Error('缺少多对多派工单据')
   if (!status) throw new Error('缺少领料单状态')
   if (!MATERIAL_DISPATCH_INVENTORY_DESTINATIONS.includes(go)) throw new Error('无效的已领库存去向')
+  if (!MATERIAL_DISPATCH_TYPES.includes(type)) throw new Error('无效的派工类型')
 
   const post = deps.post || ((url, data) => http.post(url, data))
-  await post(MATERIAL_DISPATCH_DELETE_HOOK_URL, { rowid, status, go })
+  await post(MATERIAL_DISPATCH_DELETE_HOOK_URL, { rowid, status, go, type })
 }

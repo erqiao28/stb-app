@@ -244,6 +244,16 @@
 				<text v-else class="load-more-text">上拉加载更多</text>
 			</view>
 		</view>
+
+		<!-- 删除前原材料库存处理弹窗 -->
+		<MaterialDeleteModal
+			:visible="showMaterialDeleteModal"
+			:application="materialDeleteForm.application"
+			:status="materialDeleteForm.status"
+			:submitting="materialDeleteSubmitting"
+			@close="closeMaterialDeleteModal"
+			@confirm="confirmMaterialDelete"
+		/>
 	</view>
 </template>
 
@@ -255,6 +265,7 @@ import { callWorkflowListAPIPaged } from '../../utils/workflow'
 import { buildDateEnumFilter } from '../../utils/dateFilter'
 import Radiobox from '../../component/radiobox/radiobox.vue'
 import AddWorkerRadiobox from '../../component/addWorkerRadiobox/addWorkerRadiobox.vue'
+import MaterialDeleteModal from '../../component/materialDeleteModal/materialDeleteModal.vue'
 import http from '../../utils/request'
 import {
 	DISPATCH_INQUIRY_DELETE_URL,
@@ -262,6 +273,13 @@ import {
 	DISPATCH_QTY_UPDATE_URL,
 } from '../../utils/api'
 import { useStatusBar } from '../../composables/useStatusBar'
+import {
+	NORMAL_DISPATCH_MATERIAL_APPLICATION_FIELD,
+	NORMAL_DISPATCH_MATERIAL_STATUS_FIELD,
+	buildMaterialDeleteContext,
+	submitMaterialDeleteHook,
+	validateMaterialInventoryDestination,
+} from '../../utils/materialDispatchDelete.js'
 const userStore = useUserStore()
 const { statusBarHeight } = useStatusBar()
 
@@ -357,6 +375,10 @@ const mapRawRows = (raw) => {
 			isredeploy: item['695b7efca820885c2979af4f'],
 			/** 生产数量（修改数量弹窗展示与上限校验，不在列表展示） */
 			productionQty: item['69e1ee21665ab27f391683b7'],
+			/** 派工单关联的原材料物料申请控件原始值 */
+			materialApplication: item[NORMAL_DISPATCH_MATERIAL_APPLICATION_FIELD],
+			/** 领料单状态：HAP 已同步到派工单，删除弹窗直接读取 */
+			materialStatus: item[NORMAL_DISPATCH_MATERIAL_STATUS_FIELD],
 		}))
 }
 
@@ -480,6 +502,15 @@ const displayEmployeeOptions = computed(() => {
 	return allEmployeesOptions.value.filter(o => o.workshop === modalWorkshop.value)
 })
 const currentTransferItem = ref(null)
+
+// 删除前原材料处理弹窗：display 使用关联控件自身文本，status 来自派工单行
+const showMaterialDeleteModal = ref(false)
+const materialDeleteSubmitting = ref(false)
+const currentMaterialDeleteItem = ref(null)
+const materialDeleteForm = ref({
+	application: '',
+	status: '',
+})
 
 // 转派表单数据
 const transferData = ref({
@@ -708,88 +739,132 @@ const canTransfer = (item) => {
 
 // 判断是否可以删除派工：状态为待报工时才能删除
 const canDeleteDispatch = (item) => {
-	return item.status === '待报工'
+	const status = (item?.status ?? '').toString().trim()
+	return status === '待报工'
 }
 
-// 打开转派模态框
-const handleTransfer = (item) => {
-	// 再次检查是否可以转派
-	if (!canTransfer(item)) {
-		uni.showToast({
-			title: '仅“部分报工”且未转派的记录可以转派',
-			icon: 'none'
-		})
+// 删除成功后的界面状态：移除当前行并延迟刷新列表
+const handleDispatchDeleteSuccess = (item, message) => {
+	uni.showToast({ title: message || '删除成功', icon: 'success' })
+	dispatchInquiryList.value = dispatchInquiryList.value.filter(itemInList => itemInList.rowid !== item.rowid)
+	setTimeout(() => {
+		getDispatchInquiryList()
+	}, 500)
+}
+
+// 执行派工查询删除接口；调用方负责删除前确认与原材料库存处理
+const deleteDispatch = async (item) => {
+	const result = await http.post(DISPATCH_INQUIRY_DELETE_URL, {
+		rowid: item.rowid
+	})
+
+	if (result && result.status === 1) {
+		uni.showToast({ title: result.msg || '删除失败', icon: 'none' })
 		return
 	}
-	
-	currentTransferItem.value = item
-	transferData.value = {
-		machineNumber: item.machineNumber || '',
-		mouldNumber: item.mouldNumber || '',
-		employee: '',
-		employeeId: '',
-		remainCount: item.remainCount || '0',
-		transferDate: getCurrentDate(),
-		processName: item.processName || '',
-		remark: '',
-		rowid: item.rowid || '',
-		loginCode: userStore.loginCode || ''
-	}
-	selectedTransferEmployees.value = []
-	// 重置弹窗车间为页面当前车间，防止残留上次选择导致弹窗列表被过滤为空
-	modalWorkshop.value = workshop.value
-	showTransferModal.value = true
+
+	handleDispatchDeleteSuccess(item, result?.msg)
 }
 
-// 删除派工（增加确认弹窗）
+// 删除派工单据：无原材料关联直接删，有关联则先弹出库存去向处理
 const handleDeleteDispatch = async (item) => {
 	if (!canDeleteDispatch(item)) {
 		uni.showToast({ title: '仅“待报工”状态可以删除', icon: 'none' })
 		return
 	}
-	
+
 	if (!item.rowid) {
 		uni.showToast({ title: '缺少单据标识，无法删除', icon: 'none' })
 		return
 	}
 
-	// 删除前确认
-	uni.showModal({
-		title: '提示',
-		content: '确定要删除该派工单据吗？',
-		confirmText: '删除',
-		cancelText: '取消',
-		success: async (res) => {
-			if (!res.confirm) return
-
-			try {
-				const result = await http.post(DISPATCH_INQUIRY_DELETE_URL, {
-					rowid: item.rowid
-				})
-
-				// 按约定：status === 1 为失败，其余视为成功（接口当前返回示例为 {status:2,...}）
-				if (result && result.status === 1) {
-					uni.showToast({ title: result.msg || '删除失败', icon: 'none' })
-					return
-				}
-
-				uni.showToast({ title: result?.msg || '删除成功', icon: 'success' })
-
-				// 前端先移除当前项，立刻反馈到列表
-				dispatchInquiryList.value = dispatchInquiryList.value.filter(itemInList => itemInList.rowid !== item.rowid)
-
-				// 再次从后端刷新列表，增加轻微延迟，确保数据一致
-				setTimeout(() => {
-					getDispatchInquiryList()
-				}, 500)
-			} catch (error) {
-				console.error('删除派工失败:', error)
-				uni.showToast({ title: '删除失败：' + (error.message || '未知错误'), icon: 'none' })
-			}
+	const materialContext = buildMaterialDeleteContext(item)
+	if (!materialContext.applicationRowid) {
+		if (materialContext.applicationDisplay) {
+			uni.showToast({ title: '关联的原材料物料申请缺少记录标识', icon: 'none' })
+			return
 		}
-	})
+
+		uni.showModal({
+			title: '提示',
+			content: '确定要删除该派工单据吗？',
+			confirmText: '删除',
+			cancelText: '取消',
+			success: async (res) => {
+				if (!res.confirm) return
+				try {
+					await deleteDispatch(item)
+				} catch (error) {
+					console.error('删除派工失败:', error)
+					uni.showToast({ title: '删除失败：' + (error.message || '未知错误'), icon: 'none' })
+				}
+			}
+		})
+		return
+	}
+
+	currentMaterialDeleteItem.value = item
+	materialDeleteForm.value = {
+		application: materialContext.applicationDisplay || materialContext.applicationRowid,
+		status: materialContext.status,
+	}
+	showMaterialDeleteModal.value = true
 }
 
+// 关闭删除前原材料处理弹窗
+const closeMaterialDeleteModal = () => {
+	if (materialDeleteSubmitting.value) return
+	showMaterialDeleteModal.value = false
+	currentMaterialDeleteItem.value = null
+	materialDeleteForm.value = { application: '', status: '' }
+}
+
+// 提交库存去向 Hook，成功后继续调用独立的派工删除接口
+const confirmMaterialDelete = async (go) => {
+	if (materialDeleteSubmitting.value) return
+
+	const item = currentMaterialDeleteItem.value
+	if (!item?.rowid) {
+		uni.showToast({ title: '缺少派工单据', icon: 'none' })
+		return
+	}
+
+	if (!validateMaterialInventoryDestination(materialDeleteForm.value.status, go)) {
+		uni.showToast({ title: '请选择符合领料单状态的已领库存去向', icon: 'none' })
+		return
+	}
+
+	materialDeleteSubmitting.value = true
+	try {
+		const hookResult = await submitMaterialDeleteHook({
+			rowid: item.rowid,
+			status: materialDeleteForm.value.status,
+			go,
+			type: '单',
+		})
+
+		if (hookResult && hookResult.status === 1) {
+			uni.showToast({ title: hookResult.msg || '原材料库存处理失败', icon: 'none' })
+			return
+		}
+
+		showMaterialDeleteModal.value = false
+		currentMaterialDeleteItem.value = null
+		materialDeleteForm.value = { application: '', status: '' }
+
+		try {
+			await deleteDispatch(item)
+		} catch (error) {
+			console.error('删除派工失败:', error)
+			uni.showToast({ title: '删除失败：' + (error.message || '未知错误'), icon: 'none' })
+		}
+	} catch (error) {
+		console.error('删除前处理原材料库存失败:', error)
+		uni.showToast({ title: '原材料库存处理失败：' + (error.message || '未知错误'), icon: 'none' })
+	} finally {
+		materialDeleteSubmitting.value = false
+	}
+}
 // 关闭转派模态框
 const closeTransferModal = () => {
 	showTransferModal.value = false
