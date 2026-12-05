@@ -696,6 +696,8 @@ const goFieldTypes = async () => {
 				color: white;
 				font-size: px2vw(50px);
 				margin-left: px2vw(20px);
+				/* HBuilderX 更新后 WebView 的原生输入框默认背景不再是透明，显式还原背景 */
+				background-color: transparent;
 			}
 		}
 
@@ -724,6 +726,8 @@ const goFieldTypes = async () => {
 				color: white;
 				font-size: px2vw(50px);
 				margin-left: px2vw(20px);
+				/* HBuilderX 更新后 WebView 的原生输入框默认背景不再是透明，显式还原背景 */
+				background-color: transparent;
 			}
 		}
 
