@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "main": "main.js",
   "scripts": {
-    "test": "node --test tests/materialDispatchDelete.test.mjs"
+    "test": "node --test tests/reworkPlan.test.mjs tests/materialDispatchDelete.test.mjs"
   },
   "keywords": [],
   "author": "",

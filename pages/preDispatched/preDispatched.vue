@@ -209,9 +209,12 @@
 								@click="handleProductClick(product)"
 							>
 								<text class="product-index">{{ idx + 1 }}</text>
-								<view class="product-info">
-									<text class="product-name">{{ product.productNameNew || '-' }}</text>
-									<text class="product-delivery-date" v-if="product.productDeliveryDate">{{ product.productDeliveryDate }}</text>
+								<view class="product-content">
+									<view class="product-info">
+										<text class="product-name">{{ product.productNameNew || '-' }}</text>
+										<text class="product-delivery-date" v-if="product.productDeliveryDate">{{ product.productDeliveryDate }}</text>
+									</view>
+									<text class="product-suite-name" v-if="product.suiteProductName">{{ product.suiteProductName }}</text>
 								</view>
 								<view class="product-btns">
 									<text class="expand-btn" @click.stop="toggleExpand(product.uniqueKey)">{{ expandedIds.includes(product.uniqueKey) ? '▼' : '▲' }}</text>
@@ -562,8 +565,9 @@
 									<view class="product-checkbox">
 										<text class="checkbox-icon">{{ multiSelectProductKeys.includes(product.productionCode) ? '✓' : '' }}</text>
 									</view>
-									<view class="product-info">
-										<text class="product-name">{{ product.name || '-' }}</text>
+									<view class="product-content">
+										<view class="product-info">
+											<text class="product-name">{{ product.name || '-' }}</text>
 										<text class="product-order-count" v-if="product.orderCount">订单数: {{ product.orderCount }}</text>
 										<!-- 返工模式：返工数量直接取排产计划的生产数量，供选择产品时确认 -->
 										<text
@@ -580,6 +584,8 @@
 											:class="{ loading: reworkShortcutLoading && reworkShortcutLoadingCode === product.productionCode }"
 											@click.stop="openReworkShortcutFromProduct(product)"
 										>{{ reworkShortcutLoading && reworkShortcutLoadingCode === product.productionCode ? '处理中' : '返工' }}</view>
+									</view>
+									<text class="product-suite-name" v-if="product.suiteProductName">{{ product.suiteProductName }}</text>
 									</view>
 								</view>
 								<view class="product-spec-container" v-if="expandedProductSpecs.includes(product.productionCode)">
@@ -620,7 +626,10 @@
 						class="selected-list-item"
 					>
 						<text class="selected-order-code">{{ item.orderCode }}</text>
-						<text class="selected-product-name">{{ item.productName }}</text>
+						<view class="selected-product-text">
+							<text class="selected-product-name">{{ item.productName }}</text>
+							<text class="selected-product-suite-name" v-if="item.suiteProductName">{{ item.suiteProductName }}</text>
+						</view>
 					</view>
 					<view v-if="!selectedProductList.length" class="selected-list-empty">暂无选中产品</view>
 				</scroll-view>
@@ -944,7 +953,10 @@ import {
 	isReworkProgressOperable,
 	countAvailableReworkPlans,
 	fetchAvailableReworkPlans,
-	formatReworkPlanCountText
+	formatReworkPlanCountText,
+	formatSchedulePlanProductName,
+	buildSchedulePlanNotFullyOutboundFilter,
+	getSchedulePlanProductNameParts
 } from '../../utils/reworkPlan'
 import { useStatusBar } from '../../composables/useStatusBar'
 import { useUserStore } from '../../store/user.store'
@@ -985,6 +997,7 @@ const PRE_DISPATCH_FIELD_MAP = {
 	customerName: '6aacce643c1a1cdddc5732f4',
 	productName: '6a1e47d727514927ff33cc47',
 	productNameNew: '6a3a4b306d70ffabc66ec686',
+	suiteProductName: '6b1a4cfb812c34dbc60f3dc5',
 	workshop: '6a1e4c1427514927ff33cda4',
 	dispatchDate: '6a1e488327514927ff33cca9',
 	dispatchCount: '6a1e47d727514927ff33cc4b',
@@ -1991,6 +2004,7 @@ const mapPreDispatchRow = (item) => ({
 	customerName: formatFieldValue(item[PRE_DISPATCH_FIELD_MAP.customerName]) || '',
 	productName: formatFieldValue(item[PRE_DISPATCH_FIELD_MAP.productName]),
 	productNameNew: formatFieldValue(item[PRE_DISPATCH_FIELD_MAP.productNameNew]),
+	suiteProductName: formatFieldValue(item[PRE_DISPATCH_FIELD_MAP.suiteProductName]) || '',
 	workshop: formatFieldValue(item[PRE_DISPATCH_FIELD_MAP.workshop]),
 	dispatchDate: formatFieldValue(item[PRE_DISPATCH_FIELD_MAP.dispatchDate]),
 	dispatchCount: formatFieldValue(item[PRE_DISPATCH_FIELD_MAP.dispatchCount]),
@@ -2328,6 +2342,8 @@ const loadAddProductList = async () => {
 				spliceType: 1,
 				filterType: 8
 			},
+			// 产品生产状态：排除已全部出库，与选择订单、选择产品保持同一口径
+			buildSchedulePlanNotFullyOutboundFilter(),
 			// 返工排产：排除返工进度=已完成/不可返工（与选择订单/选择产品、正式派工页同一口径）
 			...(scheduleTypeFilterValue.value === '返工排产'
 				? [{
@@ -2371,13 +2387,17 @@ const loadAddProductList = async () => {
 		const rows = [...rowMap.values()]
 
 		// 映射产品数据
-		const products = rows.map(item => ({
+		const products = rows.map(item => {
+			// 添加产品弹窗空间较小，产品名称与套装产品名称分行展示
+			const { productName, suiteProductName } = getSchedulePlanProductNameParts(item)
+			return {
 			rowid: item.rowid || '',
 			orderCode: item['655e1cbbbd2094b316347f92'] || '',
 			customerName: item['69a8ed3c3b5e707f84d33f8b'] || '',
 			// 排产类型随数据获取，不参与渲染
 			scheduleType: formatFieldValue(item['694a3954687045435008a7c3']) || '',
-			name: item['6937d255ff2b019b3cb34be3'] || '',
+			name: productName || '',
+			suiteProductName: suiteProductName || '',
 			models: item['6937d255ff2b019b3cb34be4'] || '',
 			orderCount: item['69e33354665ab27f3916f758'] || '',
 			// 返工数量：排产计划的生产数量
@@ -2385,7 +2405,8 @@ const loadAddProductList = async () => {
 			productionCode: item['698438933b5e707f84cf51fd'] || '',
 			productCode: item['691d6336535b29cbd5c6c0ca'] || '',
 			deliveryDate: formatFieldValue(item['69ad33ee3b5e707f84d43b09']) || ''
-		}))
+			}
+		})
 
 		// 按订单分组
 		const orderGroupMap = {}
@@ -2454,7 +2475,8 @@ const selectedProductList = computed(() => {
 				list.push({
 					productionCode: product.productionCode,
 					orderCode: group.orderCode,
-					productName: product.name || '-'
+					productName: product.name || '-',
+					suiteProductName: product.suiteProductName || ''
 				})
 			}
 		})
@@ -2494,8 +2516,12 @@ const filterAddProductList = () => {
 			let filteredProducts = group.products
 			if (nameKeyword) {
 				filteredProducts = group.products.filter(p =>
-					(p.name || '').toLowerCase().includes(nameKeyword)
-				)
+					[p.name, p.suiteProductName]
+						.filter(Boolean)
+						.join(' ')
+						.toLowerCase()
+						.includes(nameKeyword)
+					)
 			}
 			return {
 				...group,
@@ -3547,15 +3573,19 @@ const loadProducts = async (reset = true, forceSilent = false) => {
 					orderNo,
 					productionCode,
 					productNameNew: item.productNameNew || item.productName || '',
+					suiteProductName: item.suiteProductName || '',
 					uniqueKey: key,
 					preDispatchRowids: []
 				}
 			}
 			groupedMap[key].preDispatchRowids.push(item.rowid)
 
-			// 先遇到的记录产品名为空时，用后续非空的记录补全显示
+			// 先遇到的记录产品名/套装名为空时，用后续非空的记录补全显示
 			if (!groupedMap[key].productNameNew && item.productNameNew) {
 				groupedMap[key].productNameNew = item.productNameNew
+			}
+			if (!groupedMap[key].suiteProductName && item.suiteProductName) {
+				groupedMap[key].suiteProductName = item.suiteProductName
 			}
 		})
 		// 记录刷新前的订单集合与收起状态：本次刷新仅让新出现的订单默认收起，
@@ -7059,15 +7089,36 @@ onShow(refreshPageOnShow)
 						flex-shrink: 0;
 						margin: 0 px2vw(4px);
 					}
+					.product-content {
+						flex: 1;
+						min-width: 0;
+						display: flex;
+						flex-direction: column;
+						gap: px2vw(2px);
+					}
 
 					.product-info {
-						flex: 1;
+						flex: none;
+						width: 100%;
 						display: flex;
 						flex-direction: row;
 						align-items: center;
 						margin-left: px2vw(12px);
 						min-width: 0;
 					}
+
+					.product-suite-name {
+						font-size: px2vw(22px);
+						color: #666;
+						font-weight: normal;
+						line-height: 1.35;
+						margin-left: px2vw(12px);
+						min-width: 0;
+						// 套装产品名称完整换行展示，不截断；卡片高度随内容自动撑高
+						word-break: break-all;
+						white-space: normal;
+					}
+
 
 					.product-name {
 						font-size: px2vw(24px);
@@ -8128,11 +8179,29 @@ onShow(refreshPageOnShow)
 					flex-shrink: 0;
 				}
 
+				.selected-product-text {
+					flex: 1;
+					min-width: 0;
+					display: flex;
+					flex-direction: column;
+					gap: px2vw(2px);
+				}
+
 				.selected-product-name {
 					font-size: px2vw(24px);
 					color: #333;
 					font-weight: bold;
 					flex: 1;
+					min-width: 0;
+					overflow: hidden;
+					text-overflow: ellipsis;
+					white-space: nowrap;
+				}
+				.selected-product-suite-name {
+					font-size: px2vw(20px);
+					color: #666;
+					font-weight: normal;
+					line-height: 1.2;
 					min-width: 0;
 					overflow: hidden;
 					text-overflow: ellipsis;
@@ -8298,14 +8367,24 @@ onShow(refreshPageOnShow)
 			border-color: #5884f1;
 		}
 
-		.product-info {
+		.product-content {
 			flex: 1;
+			min-width: 0;
+			display: flex;
+			flex-direction: column;
+			gap: px2vw(4px);
+		}
+
+		.product-info {
+			flex: none;
+			width: 100%;
 			min-width: 0;
 			display: flex;
 			align-items: center;
 			justify-content: space-between;
 			// 统一 gap 作为最小间距；剩余空间由 space-between 均分，保证各元素间距一致
 			gap: px2vw(16px);
+
 
 			.product-name {
 				font-size: px2vw(26px);
@@ -8318,6 +8397,7 @@ onShow(refreshPageOnShow)
 				text-overflow: ellipsis;
 				white-space: nowrap;
 			}
+
 
 			.product-order-count {
 				font-size: px2vw(26px);
@@ -8363,6 +8443,17 @@ onShow(refreshPageOnShow)
 				}
 			}
 
+		}
+
+		.product-suite-name {
+			font-size: px2vw(22px);
+			color: #666;
+			font-weight: normal;
+			line-height: 1.35;
+			min-width: 0;
+			// 套装产品名称完整换行展示，不截断；卡片高度随内容自动撑高
+			word-break: break-all;
+			white-space: normal;
 		}
 
 		.product-spec-container {

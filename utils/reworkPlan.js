@@ -15,6 +15,10 @@ export const SCHEDULE_PLAN_FIELD_MAP = {
   productionCode: '698438933b5e707f84cf51fd',
   orderCode: '655e1cbbbd2094b316347f92',
   productName: '6937d255ff2b019b3cb34be3',
+  // 套装产品名称：产品名称包含「套装产品」时追加在该名称后
+  suiteProductName: '6b1a40c4812c34dbc60f267e',
+  // 产品生产状态：选择订单/选择产品/预派工添加产品统一排除「已全部出库」
+  productProductionStatus: '6b1a5488812c34dbc60f4b48',
   // 返工数量：排产计划生产数量
   productionCount: '67de8eb5c5377d50a523ef9b',
   problemDescription: '694ba108dc025d98887fd782',
@@ -33,6 +37,19 @@ export const SCHEDULE_PLAN_FIELD_MAP = {
 }
 
 export const BLOCKED_REWORK_PROGRESS = ['已完成', '不可返工']
+export const FULLY_OUTBOUND_PRODUCT_STATUS = '已全部出库'
+
+/**
+ * 排产计划公共查询口径：排除产品生产状态=已全部出库。
+ * 选择订单、选择产品、预派工添加产品必须同时使用，避免已完成出库产品继续出现在待处理列表。
+ */
+export const buildSchedulePlanNotFullyOutboundFilter = () => ({
+  controlId: SCHEDULE_PLAN_FIELD_MAP.productProductionStatus,
+  dataType: 30,
+  spliceType: 1,
+  filterType: 6,
+  values: [FULLY_OUTBOUND_PRODUCT_STATUS]
+})
 
 export const isReworkProgressOperable = (progress) =>
   !BLOCKED_REWORK_PROGRESS.includes(String(progress || '').trim())
@@ -70,6 +87,29 @@ export const formatReworkMergeFlag = (value) => {
   return formatPlanFieldValue(value) || '-'
 }
 
+/**
+ * 排产计划产品名称显示口径。
+ *
+ * 业务要求：产品名称包含「套装产品」且套装产品名称非空时，
+ * 使用英文括号追加套装产品名称，例如「套装产品A(XX套装)」。
+ * 其余情况保持原产品名称，避免空括号或非套装产品被误改。
+ */
+export const getSchedulePlanProductNameParts = (row = {}) => {
+  const productName = formatPlanFieldValue(row[SCHEDULE_PLAN_FIELD_MAP.productName])
+  const suiteProductName = formatPlanFieldValue(row[SCHEDULE_PLAN_FIELD_MAP.suiteProductName])
+  return {
+    productName,
+    suiteProductName:
+      suiteProductName && productName.includes('套装产品') ? suiteProductName : ''
+  }
+}
+
+export const formatSchedulePlanProductName = (row = {}) => {
+  const { productName, suiteProductName } = getSchedulePlanProductNameParts(row)
+  if (!productName) return ''
+  if (!suiteProductName) return productName
+  return `${productName}(${suiteProductName})`
+}
 /** 原始排产计划行 -> 生产编号分组的选择器数据；调用方无需理解 HAP 字段 ID */
 export const mapAvailableReworkPlans = (rows = []) => {
   const planMap = {}

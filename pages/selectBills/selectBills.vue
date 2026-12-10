@@ -70,6 +70,7 @@ import { ref, watch } from 'vue'
 import { useStatusBar } from '../../composables/useStatusBar'
 import { useUserStore } from '../../store/user.store'
 import { defaultWorkshopFromLoginLimits } from '../../utils/workshop'
+import { SCHEDULE_PLAN_FIELD_MAP, buildSchedulePlanNotFullyOutboundFilter, formatSchedulePlanProductName } from '../../utils/reworkPlan'
 
 const { statusBarHeight } = useStatusBar()
 const userStore = useUserStore()
@@ -216,6 +217,8 @@ const buildQueryPayload = (extra = {}) => ({
 			spliceType: 1,
 			filterType: 8
 		},
+		// 产品生产状态：排除已全部出库，避免已完成出库产品进入选择列表
+		buildSchedulePlanNotFullyOutboundFilter(),
 		// 返工排产：排除返工进度=已完成/不可返工（已移到接口层过滤）
 		...(billTypeOptions[billTypeIndex.value] === '返工排产'
 			? [{
@@ -251,7 +254,11 @@ const fetchAllBills = async () => {
 		if (rows.length < LIST_PAGE_SIZE) break
 		pageNum++
 	}
-	return allRows
+	// 当前订单列表不展示产品名称，但统一格式化原始行，保证后续复用时与选择产品页同口径
+	return allRows.map(row => ({
+		...row,
+		[SCHEDULE_PLAN_FIELD_MAP.productName]: formatSchedulePlanProductName(row)
+	}))
 }
 
 /**

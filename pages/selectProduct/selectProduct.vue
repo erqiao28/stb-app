@@ -231,21 +231,20 @@
               <text class="value">{{ item.productionCode || '-' }}</text>
             </view>
           </view>
-          <!-- 第二行：与第一行同三列网格 — 产品名称 | 订单数量或返工数量 | 占位（与生产单号列对齐） -->
+          <!-- 第二行：产品名称占前两列，数量列右移到生产单号列，避免长套装产品名称换行 -->
           <view class="row-middle">
-            <view class="col col-left">
+            <view class="col col-left row-middle-product">
               <text class="label">产品名称：</text>
               <text class="value product-name-value">{{ item.name || '-' }}</text>
             </view>
-            <view class="col col-center" v-if="billTypeFilter !== '返工排产'">
+            <view class="col col-right" v-if="billTypeFilter !== '返工排产'">
               <text class="label">订单数量：</text>
               <text class="value order-count-value">{{ item.orderCount || '-' }}</text>
             </view>
-            <view class="col col-center" v-else>
+            <view class="col col-right" v-else>
               <text class="label">返工数量：</text>
               <text class="value rework-qty-value">{{ item.reworkQtyDisplay }}</text>
             </view>
-            <view class="col col-right row-middle-placeholder"></view>
           </view>
           <!-- 第三行：规格型号，占整行，允许换行 -->
           <view class="row-bottom">
@@ -268,6 +267,7 @@ import { useUserStore } from '../../store/user.store'
 import { callWorkflowListAPIPaged } from '../../utils/workflow'
 import { defaultWorkshopFromLoginLimits } from '../../utils/workshop'
 import { extractSpecFromModels } from '../../utils/extractSpecFromModels'
+import { buildSchedulePlanNotFullyOutboundFilter, formatSchedulePlanProductName } from '../../utils/reworkPlan'
 
 const { statusBarHeight } = useStatusBar()
 const userStore = useUserStore()
@@ -556,7 +556,9 @@ const getBillsListRaw = async (pageNum = 1, silent = false) => {
       dataType: 30,
       spliceType: 1,
       filterType: 8
-    }
+    },
+    // 产品生产状态：排除已全部出库，与选择订单、预派工添加产品保持同一口径
+    buildSchedulePlanNotFullyOutboundFilter()
   ]
   // 返工排产：接口层排除返工进度=已完成/不可返工，代替原先前端过滤
   if (billTypeFilter.value === '返工排产') {
@@ -601,7 +603,8 @@ const mapRowsBaseOnly = (rows) => {
   return filteredData.map(item => {
     const orderCode = item['655e1cbbbd2094b316347f92'] || ''
     const customerName = item['69a8ed3c3b5e707f84d33f8b'] || ''
-    const name = item['6937d255ff2b019b3cb34be3'] || ''
+    // 套装产品：按共享规则追加套装产品名称，保证展示、筛选与跳转参数一致
+    const name = formatSchedulePlanProductName(item)
     const models = item['6937d255ff2b019b3cb34be4'] || ''
     const orderCount = item['69e33354665ab27f3916f758'] || ''
     const reworkRaw = item['653f1c62df3ac906c8a8f4f6']
@@ -1081,18 +1084,19 @@ const confirmSelectedProducts = () => {
         font-size: px2vw(25px);
         gap: px2vw(10px);
 
+        // 使用三列网格固定列边界，避免 flex 内容宽度导致上下行列起点漂移
         .row-top,
         .row-middle {
-          display: flex;
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
           align-items: center;
-          justify-content: space-between;
           gap: px2vw(20px);
 
           .col {
             display: flex;
             align-items: center;
             min-width: 0;
-            flex: 1; // 三列等宽，保证上下行标题对齐
+            flex: 1; // 第一行三列等宽
 
             .label {
               color: #666;
@@ -1125,10 +1129,16 @@ const confirmSelectedProducts = () => {
           .col-right {
             justify-content: flex-start;
           }
+        }
 
-          .row-middle-placeholder {
-            min-height: 1px;
-            pointer-events: none;
+        // 第二行产品名称跨前两列，数量列固定在第三列，与“生产单号”列起点严格对齐
+        .row-middle {
+          .row-middle-product {
+            grid-column: 1 / 3;
+          }
+
+          .col-right {
+            grid-column: 3;
           }
         }
 
