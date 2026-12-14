@@ -142,6 +142,7 @@
 		<AddWorkerRadiobox
 			v-model="selectedTransferEmployees"
 			:options="modalEmployeeOptions"
+			:search-options="allEmployeesOptions"
 			title="选择转派员工"
 			:visible="showSelectEmployeeModal"
 			@update:visible="handleSelectEmployeeModalClose"

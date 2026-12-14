@@ -11,7 +11,7 @@
       @confirm="handleMachineConfirm" />
     
     <!-- 添加员工模态框 -->
-    <AddWorkerRadiobox v-model="selectedEmployeesForAdd" :options="displayEmployeeOptions" title="添加员工"
+    <AddWorkerRadiobox v-model="selectedEmployeesForAdd" :options="displayEmployeeOptions" :search-options="allEmployeesSearchOptions" title="添加员工"
       :visible="showAddEmployeeModal" @update:visible="handleAddEmployeeModalClose" @confirm="handleAddEmployeeConfirm"
       :workshopOptions="workshopOptions" :workshop="modalWorkshop" @update:workshop="onModalWorkshopChange"
       :maxSelection="addEmployeeMaxSelection"
@@ -1601,6 +1601,16 @@ const allEmployeesMap = computed(() => {
     map[emp.id] = emp
   })
   return map
+})
+// 搜索用全量员工选项：不按“普/临”与车间过滤，保证搜索能命中其它车间/其它类型员工
+const allEmployeesSearchOptions = computed(() => {
+  return allEmployeesCache.value.map(emp => ({
+    label: emp.name,
+    value: emp.id,
+    position: emp.position || '',
+    workshop: emp.workshop || '',
+    isTemp: emp.isTemp
+  }))
 })
 // 添加员工弹窗实际展示选项：在类型过滤基础上再按弹窗所选车间过滤（modalWorkshop 为空则展示全部车间）
 const displayEmployeeOptions = computed(() => {

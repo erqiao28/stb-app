@@ -170,6 +170,7 @@
 		<AddWorkerRadiobox
 			v-model="selectedEmployeesForAdd"
 			:options="displayEmployeeOptions"
+			:search-options="allEmployeesOptions"
 			title="添加员工"
 			:visible="showAddEmployeeModal"
 			@update:visible="handleAddEmployeeModalClose"

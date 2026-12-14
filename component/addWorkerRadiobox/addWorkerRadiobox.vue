@@ -73,6 +73,11 @@
 
 <script setup>
 import { ref, watch, computed } from 'vue'
+import {
+  findEmployeeByName,
+  getEmployeeSearchTargetType,
+  sortEmployeeOptionsByPosition
+} from '../../utils/employeeSelection.js'
 
 const props = defineProps({
   modelValue: {
@@ -80,6 +85,11 @@ const props = defineProps({
     default: () => []
   },
   options: {
+    type: Array,
+    default: () => []
+  },
+  /** 跨车间搜索范围；未传时退回当前 options（仅当前车间内搜索） */
+  searchOptions: {
     type: Array,
     default: () => []
   },
@@ -155,12 +165,47 @@ let isClosing = false  // 标记是否正在关闭
 // 员工姓名模糊筛选关键词（打开弹窗时清空）
 const searchKeyword = ref('')
 
-/** 按姓名模糊筛选后的员工列表（保留原顺序） */
+/**
+ * 跨车间搜索范围：父页面传全量员工时，可按姓名搜到其它车间员工；
+ * 未传 searchOptions 时保持旧行为，只在当前展示列表内搜索。
+ */
+const employeeSearchOptions = computed(() => {
+  if (Array.isArray(props.searchOptions) && props.searchOptions.length > 0) {
+    return props.searchOptions
+  }
+  return processedOptions.value
+})
+
+/** 按姓名模糊筛选后的员工列表，并按岗位分组、同岗位内按姓名排序 */
 const filteredEmployeeOptions = computed(() => {
-  const kw = String(searchKeyword.value || '').trim()
-  const opts = processedOptions.value
-  if (!kw) return opts
-  return opts.filter(opt => String(opt.label || '').includes(kw))
+  const kw = String(searchKeyword.value || '').trim().toLowerCase()
+  const opts = kw ? employeeSearchOptions.value : processedOptions.value
+  const matched = kw
+    ? opts.filter(opt => String(opt.label || '').toLowerCase().includes(kw))
+    : opts
+  return sortEmployeeOptionsByPosition(matched)
+})
+
+/**
+ * 搜索命中其它车间/其它员工类型时自动切换，规则与预派工页面的员工选择一致。
+ * 同时监听搜索范围：员工数据异步加载完成后，若已有搜索词，需要重新判断一次。
+ */
+watch([searchKeyword, employeeSearchOptions], ([keyword]) => {
+  if (!props.visible) return
+
+  const firstMatch = findEmployeeByName(employeeSearchOptions.value, keyword)
+  if (!firstMatch) return
+
+  if (firstMatch.workshop && firstMatch.workshop !== props.workshop) {
+    emit('update:workshop', firstMatch.workshop)
+  }
+
+  if (props.showEmployeeTypeSwitch) {
+    const targetType = getEmployeeSearchTargetType(firstMatch)
+    if (props.employeeTypeFilter !== targetType) {
+      emit('update:employeeTypeFilter', targetType)
+    }
+  }
 })
 
 watch(
